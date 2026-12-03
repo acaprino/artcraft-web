@@ -91,3 +91,7 @@ Un crash per memoria (0xc0000409) è ritentato fino a 3 volte; un errore di comp
 - Tag storici: `v0.1.0` `99c3e85`, `v0.2.0` `fd7b7d4`, `v0.3.0` `dd60339`, `v0.4.0` `32c5b38`.
 - Le app che usano i motori scaricano sempre l'ultima GitHub Release (`scripts/artcraft-github.mjs` nei loro repo), senza
   pin: una release pubblicata è subito la loro.
+
+## Markdown documentation
+
+Do not add, run, or require automated checks of the repository's Markdown documentation, including its formatting, links, contents, and consistency with code. Review documentation changes by reading them. Test executable behavior, including Markdown input or output where the product supports it.

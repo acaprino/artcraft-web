@@ -1,26 +1,59 @@
 <!doctype html>
+<html lang="it">
 <meta charset="utf-8">
-<title>ArtCraft Web — anteprima wasm</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArtCraft Web — anteprima ed editor</title>
 <style>
   body { font: 14px/1.5 system-ui, sans-serif; margin: 24px; color: #1b1d22; background: #f6f7f9; }
   h1 { font-size: 18px; margin: 0 0 12px; }
-  #bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 16px; }
+  #bar, #replace:not([hidden]), #actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  #bar, #agent { margin-bottom: 16px; }
+  #agent p { margin: 0 0 8px; }
+  #agent, #warnings { overflow-wrap: anywhere; }
+  #file, #replace input { max-width: 100%; box-sizing: border-box; }
+  #editor { height: 70vh; min-height: 360px; }
+  #editor iframe { display: block; width: 100%; height: 100%; border: 0; }
   #status { color: #555b66; }
   #status[data-error] { color: #b42318; }
   #stage { display: flex; flex-direction: column; gap: 12px; align-items: center; }
   img { max-width: 100%; border: 1px solid #d6d9df; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 8%); }
   #text, #warnings { max-width: 640px; color: #555b66; font-size: 12px; white-space: pre-wrap; }
-  #warnings:empty { display: none; }
+  #warnings:empty, #text:empty { display: none; }
 </style>
 <h1>ArtCraft in WebAssembly</h1>
 <div id="bar">
-  <input id="file" type="file" accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.pptm">
+  <label>Modalità
+    <select id="mode">
+      <option value="preview">Anteprima</option>
+      <option value="editor">Editor</option>
+      <option value="agent">Editor con agente</option>
+    </select>
+  </label>
+  <input id="file" type="file" aria-label="Apri un documento locale" accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.pptm">
   <label>Pagina <input id="page" type="number" min="1" value="1" style="width:56px"></label>
   <label>Zoom <select id="scale"><option value="1">100%</option><option value="1.5" selected>150%</option><option value="2">200%</option></select></label>
-  <span id="status">caricamento del motore…</span>
+  <div id="actions" hidden>
+    <button id="undo">Annulla modifica</button>
+    <button id="save">Scarica una copia</button>
+    <span id="dirty" role="status"></span>
+  </div>
+  <span id="status" role="status">caricamento del motore…</span>
+</div>
+<div id="agent" hidden>
+  <p>La demo non è collegata a un’IA. L’app che incorpora l’editor sceglie il modello e gli strumenti da usare.</p>
+  <p id="tools"></p>
+  <form id="replace" hidden>
+    <label>Cerca <input name="find" maxlength="32767" required></label>
+    <label>Sostituisci con <input name="replacement" maxlength="256" required></label>
+    <button>Sostituisci tutto</button>
+    <small>Rispetta maiuscole e minuscole. Include intestazioni, piè di pagina, note e caselle di testo.</small>
+  </form>
 </div>
 <div id="stage"><div id="warnings" role="status"></div><img id="page-image" alt="" hidden><pre id="text"></pre></div>
+<div id="editor" hidden></div>
 <script type="module">
+  import { openEditor } from './editor.js'
+
   const status = document.getElementById('status')
   const image = document.getElementById('page-image')
   const textOut = document.getElementById('text')
@@ -131,15 +164,131 @@
     }
   }
 
-  document.getElementById('file').addEventListener('change', async (event) => {
-    const file = event.target.files[0]
-    if (!file) return
-    const engine = ENGINE_BY_EXTENSION[file.name.split('.').pop().toLowerCase()]
-    if (!engine) {
-      reset()
-      return say('formato non supportato', true)
+  const modeSelect = document.getElementById('mode')
+  const fileInput = document.getElementById('file')
+  const previewFormats = fileInput.accept
+  const container = document.getElementById('editor')
+  const actions = document.getElementById('actions')
+  const agent = document.getElementById('agent')
+  const tools = document.getElementById('tools')
+  const replace = document.getElementById('replace')
+  const dirty = document.getElementById('dirty')
+  let mode = 'preview', session = null, controller = null, activeFiles = null
+
+  function leaveEditor() {
+    if (session && !confirm('Chiudere l’editor? Le modifiche non scaricate andranno perse.')) return false
+    controller?.abort()
+    session?.close()
+    controller = session = activeFiles = null
+    delete window.artcraftAgent
+    actions.hidden = replace.hidden = container.hidden = true
+    dirty.textContent = tools.textContent = ''
+    replace.reset()
+    reset()
+    return true
+  }
+
+  modeSelect.addEventListener('change', () => {
+    if (!leaveEditor()) {
+      modeSelect.value = mode
+      return
     }
-    await open(file, engine)
+    mode = modeSelect.value
+    fileInput.value = ''
+    fileInput.accept = mode === 'preview' ? previewFormats : '.pdf,.docx,.xlsx,.pptx'
+    pageInput.parentElement.hidden = scaleSelect.parentElement.hidden = mode !== 'preview'
+    agent.hidden = mode !== 'agent'
+    say(mode === 'preview' ? 'pronto' : 'Scegli un file PDF, DOCX, XLSX o PPTX.')
+  })
+
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files[0]
+    if (!file) return
+    const extension = file.name.split('.').pop().toLowerCase()
+    if (!fileInput.accept.split(',').includes('.' + extension)) {
+      if (mode === 'preview') reset()
+      if (activeFiles) fileInput.files = activeFiles
+      else fileInput.value = ''
+      return say('Formato non supportato in questa modalità.', true)
+    }
+    if (mode === 'preview') return open(file, ENGINE_BY_EXTENSION[extension])
+    if (!leaveEditor()) {
+      fileInput.files = activeFiles
+      return
+    }
+    activeFiles = fileInput.files
+    controller = new AbortController()
+    const { signal } = controller
+    container.hidden = false
+    say('Apertura dell’editor…')
+    try {
+      const current = await openEditor(container, file, {
+        mode, signal,
+        onDirty(changed) {
+          if (!signal.aborted) dirty.textContent = changed ? 'Modifiche in memoria' : ''
+        },
+      })
+      if (signal.aborted) return current.close()
+      session = current
+      actions.hidden = false
+      warnings.textContent = session.warnings.join('\n')
+      if (mode === 'agent') {
+        window.artcraftAgent = session.agent
+        const names = session.agent.tools.map(tool => tool.name)
+        tools.textContent = 'Strumenti disponibili in window.artcraftAgent — ' + names.join(', ')
+        replace.hidden = !names.includes('replace_text')
+      }
+      say('Editor pronto')
+    } catch (error) {
+      if (signal.aborted) return
+      fileInput.value = ''
+      activeFiles = null
+      container.hidden = true
+      say(error.message, true)
+    }
+  })
+
+  async function perform(action) {
+    if (!session || modeSelect.disabled) return
+    const controls = [modeSelect, fileInput, ...actions.querySelectorAll('button'), ...replace.elements]
+    for (const control of controls) control.disabled = true
+    say('Operazione in corso…')
+    try {
+      say(await action())
+      warnings.textContent = session.warnings.join('\n')
+    } catch (error) {
+      say(error.message, true)
+    } finally {
+      for (const control of controls) control.disabled = false
+    }
+  }
+
+  document.getElementById('undo').addEventListener('click', () => perform(async () => {
+    await session.undo()
+    return 'Ultima modifica annullata.'
+  }))
+  document.getElementById('save').addEventListener('click', () => perform(async () => {
+    const copy = await session.save()
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(copy)
+    link.download = copy.name
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+    return 'Download della copia avviato.'
+  }))
+  replace.addEventListener('submit', event => {
+    event.preventDefault()
+    const args = Object.fromEntries(new FormData(replace))
+    perform(async () => {
+      const { replaced } = await session.agent.call('replace_text', args)
+      return replaced ? `Sostituzioni effettuate (${replaced})` : 'Nessuna corrispondenza.'
+    })
+  })
+  window.addEventListener('beforeunload', event => {
+    if (session && (dirty.textContent || modeSelect.disabled)) {
+      event.preventDefault()
+      event.returnValue = true
+    }
   })
   pageInput.addEventListener('change', show)
   scaleSelect.addEventListener('change', show)

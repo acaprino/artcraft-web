@@ -12,7 +12,9 @@
   "build": [
     "node --test test/packaging.mjs",
     "npm run release",
-    "PLAYWRIGHT_CHROMIUM_EXECUTABLE=$(command -v google-chrome) npm run test:browser"
+    "PLAYWRIGHT_CHROMIUM_EXECUTABLE=$(command -v google-chrome) npm run test:browser",
+    "npm run editors",
+    "PLAYWRIGHT_CHROMIUM_EXECUTABLE=$(command -v google-chrome) npm run test:editor"
   ],
   "assets": "files"
 }

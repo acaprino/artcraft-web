@@ -33,6 +33,13 @@ for (const engine of engines) {
   console.log(`${engine}: pinned ${pin.tag}, target ${target} (${tags.get(target).slice(0, 12)}) — ${status}`)
   if (check || target === pin.tag) continue
 
+  const release = await fetch(`https://api.github.com/repos/storytold/${engine}/releases/tags/${target}`)
+  if (!release.ok) throw new Error(`${engine}: cannot read GitHub release ${target} (HTTP ${release.status})`)
+  const { assets, published_at } = await release.json()
+  const zip = `${engine}-web-${target.slice(1)}.zip`
+  const editorSha256 = /^sha256:([a-f0-9]{64})$/.exec(assets.find((asset) => asset.name === zip)?.digest)?.[1]
+  if (!editorSha256) throw new Error(`${engine}: missing GitHub SHA-256 for ${zip}`)
+
   // Read what the build will assert on, from the released tree itself.
   const probe = mkdtempSync(join(tmpdir(), 'artcraft-pin-'))
   try {
@@ -41,7 +48,7 @@ for (const engine of engines) {
     const lock = readFileSync(join(probe, 'Cargo.lock'), 'utf8')
     const wasmBindgen = /\[\[package\]\]\s+name = "wasm-bindgen"\s+version = "([^"]+)"/.exec(lock)?.[1]
     if (!wasmBindgen) throw new Error(`${engine}: wasm-bindgen not in the upstream Cargo.lock`)
-    const next = { ...pin, tag: target, commit: tags.get(target), wasmBindgen }
+    const next = { ...pin, tag: target, commit: tags.get(target), publishedAt: published_at, verifiedAt: new Date().toISOString().slice(0, 10), wasmBindgen, editorSha256 }
     if (wasmBindgen !== pin.wasmBindgen) console.log(`  wasm-bindgen ${pin.wasmBindgen} -> ${wasmBindgen}: also update "wasm-bindgen = \\"=...\\"" in packages/${engine}/preview/Cargo.toml (all engines share it)`)
     writeFileSync(join(root, 'pins', `${engine}.json`), `${JSON.stringify(next)}\n`)
     rmSync(join(root, '.cache', engine), { recursive: true, force: true })

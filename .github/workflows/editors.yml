@@ -1,0 +1,53 @@
+name: Web editors
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'demo/**'
+      - 'pins/**'
+      - 'scripts/install-editor.mjs'
+      - 'scripts/release.mjs'
+      - 'test/**'
+      - '.github/workflows/editors.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run editors
+      - run: PLAYWRIGHT_CHROMIUM_EXECUTABLE=$(command -v google-chrome) npm run test:editor
+      - name: Exercise packaging with the published preview binaries when the pins match
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          gh release download "v$version" --pattern manifest.json --dir .cache/previous
+          if ! jq -e --slurpfile pins <(cat pins/*.json) \
+              'all(.packages[]; .commit as $id | any($pins[]; .commit == $id))' .cache/previous/manifest.json; then
+            echo "New upstream pins require the full release workflow."
+            exit 0
+          fi
+          gh release download "v$version" --pattern '*.tgz' --pattern SHA256SUMS --dir .cache/previous
+          (cd .cache/previous && sha256sum --check SHA256SUMS)
+          for pin in pins/*.json; do
+            engine=$(basename "$pin" .json)
+            mkdir -p "dist/$engine"
+            tar -xzf ".cache/previous/artcraft-web-$engine-$version.tgz" -C "dist/$engine" --strip-components=1 \
+              --exclude=package/package.json --exclude=package/README.md --exclude=package/install-editor.mjs \
+              --exclude=package/editor.js --exclude=package/agent.js
+          done
+          npm run release:fast
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE=$(command -v google-chrome) npm run test:browser
+          mkdir .cache/consumer
+          tar -xzf release/artcraft-web-wordcraft-*.tgz -C .cache/consumer
+          node .cache/consumer/package/install-editor.mjs .cache/editors/wordcraft

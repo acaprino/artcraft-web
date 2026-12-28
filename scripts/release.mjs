@@ -55,6 +55,24 @@ doc.free()
 - Errors (invalid or oversized input, page out of range) are thrown as catchable strings.
 ${engine === 'gridcraft' ? '- Call `renderPage(i)` before `pageText(i)`: the text layer of a sheet is produced by rendering it.\n' : ''}- \`${name}/wasm\` resolves to the \`.wasm\` file for hosting it as a static asset.
 - The code uses the upstream licence (MIT OR Apache-2.0). Fonts and other third-party assets retain their own licences. See NOTICE and the included licence files.
+
+## Optional live editor
+
+Run \`node node_modules/${name}/install-editor.mjs public/editors/${engine}\` once during deployment.
+Serve the full directory on the same origin, including licences, JS snippets and WASM.
+Use a modern browser and give the container a height.
+
+\`\`\`js
+import { openEditor } from '${name}/editor'
+
+const session = await openEditor(container, file, { mode: 'agent' })
+// Provide session.agent.tools to your AI. For each authorized call, await session.agent.call(name, args).
+const copy = await session.save() // File, with confirmed edits
+session.close()
+\`\`\`
+
+Omit mode for manual editing. The editor supports .${ENGINES[engine].formats[0]}.
+See the [integration guide](https://github.com/acaprino/artcraft-web/blob/main/demo/editor.md) for limitations.
 `
 
 for (const engine of engines) {
@@ -64,13 +82,17 @@ for (const engine of engines) {
   const dist = join(root, 'dist', engine)
   const files = readdirSync(dist)
   cpSync(dist, stage, { recursive: true })
+  for (const file of ['editor.js', 'agent.js', 'install-editor.mjs']) {
+    cpSync(join(root, file.endsWith('.mjs') ? 'scripts' : 'demo', file), join(stage, file))
+    files.push(file)
+  }
   writeFileSync(join(stage, 'README.md'), readme(engine, pin, name))
   writeFileSync(join(stage, 'package.json'), `${JSON.stringify({
     name, version: root_pkg.version, description: `${ENGINES[engine].documentClass} WebAssembly preview engine (${pin.tag})`,
     type: 'module', main: `./${engine}.js`, module: `./${engine}.js`, types: `./${engine}.d.ts`,
-    exports: { '.': { types: `./${engine}.d.ts`, import: `./${engine}.js`, default: `./${engine}.js` }, './wasm': `./${engine}_bg.wasm`, './package.json': './package.json' },
+    exports: { '.': { types: `./${engine}.d.ts`, import: `./${engine}.js`, default: `./${engine}.js` }, './wasm': `./${engine}_bg.wasm`, './editor': './editor.js', './package.json': './package.json' },
     sideEffects: false, license: root_pkg.license,
-    artcraft: { engine, upstream: pin.repo, tag: pin.tag, commit: pin.commit, formats: ENGINES[engine].formats },
+    artcraft: { engine, upstream: pin.repo, tag: pin.tag, commit: pin.commit, editorSha256: pin.editorSha256, formats: ENGINES[engine].formats },
     files: [...files, 'README.md'],
   }, null, 2)}\n`)
   run(npm, ['pack', '--pack-destination', release, '--silent'], stage)
@@ -100,6 +122,8 @@ if (!args.includes('--skip-test')) {
         import { createHash } from 'node:crypto'
         import { fileURLToPath } from 'node:url'
         import * as engine from '${name}'
+        import { openEditor } from '${name}/editor'
+        if (typeof openEditor !== 'function') throw new Error('Missing editor export')
         const base = new URL(import.meta.resolve('${name}/package.json'))
         const { files } = JSON.parse(readFileSync(new URL('provenance.json', base), 'utf8'))
         for (const [file, expected] of Object.entries(files)) {

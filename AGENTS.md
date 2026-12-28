@@ -35,6 +35,8 @@ Storico adozioni: 2026-11-06 pin spostati a pdfcraft v0.18.2, wordcraft v0.15.2,
 
 Il 2026-12-13 la build locale 0.5.0 ha adottato PdfCraft v0.23.2, WordCraft v0.21.0, GridCraft v0.20.0 e DeckCraft v0.20.0. Gli overlay sono rimasti invariati, con wasm-bindgen 0.2.129. Verificati i quattro motori in Node, in Chromium e dopo l'installazione dei tarball. PdfCraft e DeckCraft sono stati compilati senza il pacchetto facoltativo di font aggiuntivi `craft-fonts`.
 
+Il 2026-12-28 i pin passano a WordCraft v0.22.0 e DeckCraft v0.21.0. PdfCraft v0.23.2 e GridCraft v0.20.0 restano invariati. Ogni pacchetto registra anche il commit dei font di WordCraft in `provenance.json`. Il workflow di release esegue la prova in Chrome dopo l'installazione di verifica dei pacchetti.
+
 ## Aggiornamento automatico (`update-and-release.bat`)
 
 Lungo (fino a ~2 ore), da avviare a mano, **riprendibile**: se si ferma (errore, riavvio, finestra chiusa, kill) si rilancia lo stesso comando e continua da `logs/update-state.json`. Sposta i pin, ricompila i motori cambiati, esegue smoke e browser test e produce una `release/` locale di prova. Non cambia la versione (la alza il workflow al merge in `main`: per un nuovo upstream etichetta `release:minor` sulla pull request) e non fa mai push.
@@ -62,6 +64,8 @@ Un crash per memoria (0xc0000409) è ritentato fino a 3 volte; un errore di comp
 ## Contratto API (non romperlo)
 
 `new Document(bytes[, password])`, `metadata()` (JSON: `engine`, `version` = tag del pin, `pages[]`, `warnings`), `renderPage(index, scale) -> PNG`, `pageText(index)` (JSON di run con `text`, `x`, `y`, `width`, `height`…), `free()`. Errori sempre come eccezione intercettabile, mai un abort del wasm. GridCraft: `pageText(i)` ha contenuto solo dopo `renderPage(i)`. La versione riportata dal wasm viene da `JCODE_CRAFT_ENGINE_VERSION` (= `tag` del pin): niente versioni scritte a mano nei crate. Gli originali sono in sola lettura e i limiti dei documenti (dimensione, pagine, pixel) non si aggirano per far passare una prova.
+
+Per isolare i font incorporati usa un Web Worker per documento. Leggi `JSON.parse(doc.metadata()).warnings` dopo il rendering e l'estrazione del testo. PdfCraft scopre alcuni limiti solo mentre interpreta la pagina. DeckCraft rifiuta con un errore intercettabile le presentazioni con diapositive mancanti.
 
 ## Risorse della macchina e disco
 

@@ -4,7 +4,7 @@ use std::io::{Cursor, Read};
 use std::sync::Once;
 
 use deckcraft_model::{Presentation, ShapeKind};
-use deckcraft_render::{RenderOpts, place_slide, render_slide};
+use deckcraft_render::{RenderOpts, panics_caught, place_slide, render_slide};
 use kurbo::Rect;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -43,7 +43,7 @@ struct Metadata {
     version: &'static str,
     pages: Vec<PageInfo>,
     text: String,
-    warnings: Vec<&'static str>,
+    warnings: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -160,11 +160,19 @@ fn install_embedded_fonts(presentation: &Presentation) -> (usize, bool) {
 impl PptxDocument {
     fn load(bytes: &[u8]) -> Result<Self, String> {
         check_package(bytes)?;
-        let presentation = deckcraft_pptx::import(bytes).map_err(|error| error.to_string())?;
+        let (presentation, missing, warnings) =
+            deckcraft_pptx::import_report(bytes).map_err(|error| error.to_string())?;
+        if !missing.is_empty() {
+            let count = missing.len();
+            let noun = if count == 1 { "slide" } else { "slides" };
+            return Err(format!(
+                "DeckCraft could not read {count} {noun}. The preview would be incomplete."
+            ));
+        }
         check_presentation(&presentation)?;
         initialize_fonts();
         let (_, fonts_incomplete) = install_embedded_fonts(&presentation);
-        let metadata = document_metadata(&presentation, fonts_incomplete)?;
+        let metadata = document_metadata(&presentation, fonts_incomplete, warnings)?;
         Ok(Self {
             presentation,
             metadata,
@@ -194,8 +202,10 @@ impl PptxDocument {
             threads: 0,
             ..Default::default()
         };
+        // DeckCraft returns an ordinary white image when it catches a rendering panic.
+        let before = panics_caught();
         let png = render_slide(&self.presentation, index, &opts).to_png();
-        if png.is_empty() {
+        if panics_caught() != before || png.is_empty() {
             return Err("Deckcraft could not render this slide.".into());
         }
         Ok(png)
@@ -358,7 +368,11 @@ fn check_presentation(presentation: &Presentation) -> Result<(), String> {
     Ok(())
 }
 
-fn document_metadata(presentation: &Presentation, fonts_incomplete: bool) -> Result<String, String> {
+fn document_metadata(
+    presentation: &Presentation,
+    fonts_incomplete: bool,
+    mut warnings: Vec<String>,
+) -> Result<String, String> {
     let mut text = String::new();
     for slide in &presentation.slides {
         deckcraft_model::walk(&slide.shapes, &mut |shape, _| {
@@ -377,6 +391,10 @@ fn document_metadata(presentation: &Presentation, fonts_incomplete: bool) -> Res
             }
         });
     }
+    warnings.push(BUNDLED_FONTS_WARNING.into());
+    if fonts_incomplete {
+        warnings.push(EMBEDDED_FONTS_WARNING.into());
+    }
     let metadata = Metadata {
         engine: "Deckcraft",
         version: env!("JCODE_CRAFT_ENGINE_VERSION"),
@@ -390,11 +408,7 @@ fn document_metadata(presentation: &Presentation, fonts_incomplete: bool) -> Res
             })
             .collect(),
         text,
-        warnings: if fonts_incomplete {
-            vec![BUNDLED_FONTS_WARNING, EMBEDDED_FONTS_WARNING]
-        } else {
-            vec![BUNDLED_FONTS_WARNING]
-        },
+        warnings,
     };
     serde_json::to_string(&metadata).map_err(|error| error.to_string())
 }
@@ -442,6 +456,17 @@ mod tests {
             image
                 .pixels()
                 .any(|pixel| pixel.0.iter().any(|channel| *channel < 200))
+        );
+    }
+
+    #[test]
+    fn import_warnings_survive_alongside_font_warnings() {
+        let json = document_metadata(&Presentation::default(), true, vec!["Table truncated".into()])
+            .expect("metadata");
+        let metadata: serde_json::Value = serde_json::from_str(&json).expect("metadata JSON");
+        assert_eq!(
+            metadata["warnings"],
+            serde_json::json!(["Table truncated", BUNDLED_FONTS_WARNING, EMBEDDED_FONTS_WARNING])
         );
     }
 

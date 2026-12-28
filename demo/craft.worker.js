@@ -19,6 +19,7 @@ async function load(engine) {
 }
 
 let doc = null
+let currentEngine = null
 
 self.onmessage = async (event) => {
   const { id, method, engine, bytes, password, page, scale } = event.data
@@ -28,12 +29,14 @@ self.onmessage = async (event) => {
       doc?.free()
       doc = null
       doc = new Document(bytes, password)
+      currentEngine = engine
       self.postMessage({ id, metadata: JSON.parse(doc.metadata()) })
     } else if (method === 'page') {
       if (!doc) throw new Error('No document')
       const png = doc.renderPage(page, scale)
       const text = doc.pageText(page)
-      self.postMessage({ id, png: png.buffer, text }, [png.buffer])
+      const warnings = currentEngine === 'pdfcraft' ? JSON.parse(doc.metadata()).warnings : undefined
+      self.postMessage({ id, png: png.buffer, text, warnings }, [png.buffer])
     } else if (method === 'close') {
       doc?.free()
       doc = null

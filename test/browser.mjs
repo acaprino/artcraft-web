@@ -35,6 +35,19 @@ for (const engine of parseEngines(process.argv.slice(2))) {
       return { width: canvas.width, height: canvas.height, status: document.getElementById('status').textContent, error: document.getElementById('status').dataset.error !== undefined, text: document.getElementById('text').textContent, dark, craft: window.__craft }
     })
     await page.screenshot({ path: join(shots, `${engine}.png`) })
+    if (engine === 'gridcraft') {
+      await page.locator('#page').fill('2')
+      await page.locator('#page').press('Tab')
+      await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('pagina 2/'))
+    }
+    const warnings = await page.locator('#warnings').textContent()
+    await page.evaluate(name => window.__openBytes(new ArrayBuffer(0), name), engine)
+    const cleared = await page.evaluate(() => document.querySelector('#status[data-error]') !== null
+      && !document.getElementById('page-image').hasAttribute('src')
+      && document.getElementById('text').textContent === ''
+      && document.getElementById('warnings').textContent === '')
+    if (!cleared) throw new Error('Failed open left the previous preview on screen')
+    if (engine !== 'pdfcraft' && !warnings) throw new Error('Missing document warnings')
     const ok = !errors.length && !result.error && result.dark > 100 && result.text.includes(SAMPLE_TEXT)
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${engine}: ${result.width}x${result.height}, ${result.dark} dark px, ${result.craft?.ms} ms, status "${result.status}"${errors.length ? `, errors ${JSON.stringify(errors)}` : ''}`)
     if (!ok) failed = true

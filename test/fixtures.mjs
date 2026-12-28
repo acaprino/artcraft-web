@@ -37,6 +37,7 @@ export function zip(entries) {
 }
 
 export const SAMPLE_TEXT = 'ArtCraft smoke test'
+export { NS_REL, NS_W, rels, types }
 
 export function sampleDocx() {
   return zip({
@@ -47,16 +48,19 @@ export function sampleDocx() {
 }
 
 export function sampleXlsx() {
+  // The sparkline is the only content below the first tile.
+  const sparkline = '<extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:sparklineGroups xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>Dati!B1:B2</xm:f><xm:sqref>A70</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst>'
   return zip({
     '[Content_Types].xml': types([], [['/xl/workbook.xml', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'], ['/xl/worksheets/sheet1.xml', 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml']]),
     '_rels/.rels': rels([['rId1', 'officeDocument', 'xl/workbook.xml']]),
     'xl/workbook.xml': `${XML}<workbook xmlns="${NS_S}" xmlns:r="${NS_REL}"><sheets><sheet name="Dati" sheetId="1" r:id="rId1"/></sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': rels([['rId1', 'worksheet', 'worksheets/sheet1.xml']]),
-    'xl/worksheets/sheet1.xml': `${XML}<worksheet xmlns="${NS_S}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${SAMPLE_TEXT}</t></is></c><c r="B1"><v>125.5</v></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Totale</t></is></c><c r="B2"><v>42</v></c></row></sheetData></worksheet>`,
+    'xl/worksheets/sheet1.xml': `${XML}<worksheet xmlns="${NS_S}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${SAMPLE_TEXT}</t></is></c><c r="B1"><v>125.5</v></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Totale</t></is></c><c r="B2"><v>42</v></c></row></sheetData>${sparkline}</worksheet>`,
   })
 }
 
-export function samplePptx() {
+export function samplePptx({ missingSlide = false } = {}) {
+  const extraSlide = missingSlide ? '<p:sldId id="257" r:id="rIdMissing"/>' : ''
   const tree = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
   return zip({
     '[Content_Types].xml': types([], [
@@ -67,7 +71,7 @@ export function samplePptx() {
       ['/ppt/theme/theme1.xml', 'application/vnd.openxmlformats-officedocument.theme+xml'],
     ]),
     '_rels/.rels': rels([['rId1', 'officeDocument', 'ppt/presentation.xml']]),
-    'ppt/presentation.xml': `${XML}<p:presentation xmlns:a="${NS_A}" xmlns:r="${NS_REL}" xmlns:p="${NS_P}"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`,
+    'ppt/presentation.xml': `${XML}<p:presentation xmlns:a="${NS_A}" xmlns:r="${NS_REL}" xmlns:p="${NS_P}"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId2"/>${extraSlide}</p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`,
     'ppt/_rels/presentation.xml.rels': rels([['rId1', 'slideMaster', 'slideMasters/slideMaster1.xml'], ['rId2', 'slide', 'slides/slide1.xml'], ['rId3', 'theme', 'theme/theme1.xml']]),
     'ppt/slideMasters/slideMaster1.xml': `${XML}<p:sldMaster xmlns:a="${NS_A}" xmlns:r="${NS_REL}" xmlns:p="${NS_P}"><p:cSld><p:spTree>${tree}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`,
     'ppt/slideMasters/_rels/slideMaster1.xml.rels': rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ['rId2', 'theme', '../theme/theme1.xml']]),

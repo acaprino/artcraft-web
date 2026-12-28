@@ -1,6 +1,7 @@
 //! Read-only DOCX preview using Wordcraft's DOCX importer, pagination and CPU renderer.
 //! The browser owns the file bytes and page images; no document is saved or converted to PDF.
 
+use std::cell::Cell;
 use std::io::{Cursor, Read};
 
 use serde::Serialize;
@@ -115,9 +116,13 @@ fn js_error(message: String) -> JsValue {
 impl DocxDocument {
     fn load(bytes: &[u8]) -> Result<Self, String> {
         check_package(bytes)?;
-        let document = wordcraft_docx::read(bytes).map_err(|error| error.to_string())?;
+        let mut warnings = vec![BUNDLED_FONTS_WARNING];
+        let document = read_docx(bytes, &mut warnings)?;
         check_document(&document)?;
         let (_, fonts_incomplete) = install_embedded_fonts(&document);
+        if fonts_incomplete {
+            warnings.push(EMBEDDED_FONTS_WARNING);
+        }
 
         // The default print view retains the DOCX paper size, margins, tables and page breaks.
         let opts = LayoutOptions {
@@ -137,7 +142,7 @@ impl DocxDocument {
         let mut options = RenderOptions::default();
         options.display.dim_header = false;
         options.display.markup = false;
-        let metadata = document_metadata(&document, &layout, fonts_incomplete)?;
+        let metadata = document_metadata(&document, &layout, warnings)?;
         Ok(Self {
             document,
             layout,
@@ -176,6 +181,68 @@ impl DocxDocument {
         let mut runs = Vec::new();
         collect_text(&display, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], &mut runs, 0)?;
         Ok(runs)
+    }
+}
+
+fn read_docx(bytes: &[u8], warnings: &mut Vec<&'static str>) -> Result<Document, String> {
+    let chunks_incomplete = Cell::new(false);
+    let linked_picture = Cell::new(false);
+    let importer = |chunk: &wordcraft_docx::AltChunk| {
+        match import_chunk(chunk, &linked_picture) {
+            Ok(doc) => Some(doc),
+            Err(_) => {
+                chunks_incomplete.set(true);
+                None
+            }
+        }
+    };
+    let options = wordcraft_docx::ReadOptions {
+        password: None,
+        chunks: Some(&importer),
+    };
+    let document = wordcraft_docx::read_with(bytes, &options).map_err(|error| error.to_string())?;
+    if chunks_incomplete.get() {
+        warnings.push("Some embedded content could not be imported and is missing from this preview.");
+    }
+    if linked_picture.get() || document.missing_pictures.total > 0 {
+        warnings.push("Some pictures are missing, linked externally or unavailable in this preview.");
+    }
+    Ok(document)
+}
+
+// The DOCX reader handles nested Word packages itself. Other w:altChunk parts need an importer.
+fn import_chunk(
+    chunk: &wordcraft_docx::AltChunk,
+    linked_picture: &Cell<bool>,
+) -> Result<Document, String> {
+    use wordcraft_formats::{html, mht, rtf, txt};
+
+    let content_type = chunk.content_type.to_ascii_lowercase();
+    let mut fields = content_type.split(';').map(str::trim);
+    let mime = fields.next().unwrap_or_default();
+    let extension = chunk.part.rsplit_once('.').map_or("", |(_, ext)| ext).to_ascii_lowercase();
+    let bytes = chunk.bytes;
+    if matches!(mime, "message/rfc822" | "application/x-mimearchive")
+        || mime.starts_with("multipart/")
+        || matches!(extension.as_str(), "mht" | "mhtml")
+        || mht::is_mht(bytes)
+    {
+        mht::import(bytes)
+    } else if mime.contains("rtf") || extension == "rtf" || bytes.starts_with(b"{\\rtf") {
+        rtf::import(bytes)
+    } else if mime.contains("html") || matches!(extension.as_str(), "html" | "htm" | "xhtml") {
+        let charset = fields
+            .find_map(|field| field.strip_prefix("charset="))
+            .map(|value| value.trim_matches('"'));
+        // External image URLs stay offline, including relative paths in untrusted HTML.
+        html::import_page(&html::decode_as(bytes, charset), &|_| {
+            linked_picture.set(true);
+            None
+        })
+    } else if mime == "text/plain" || extension == "txt" {
+        Ok(txt::import(bytes))
+    } else {
+        Err("Unsupported embedded content type.".into())
     }
 }
 
@@ -282,7 +349,11 @@ fn valid_page_size(page: &Page) -> bool {
         && (1.0..=8192.0).contains(&page.h)
 }
 
-fn document_metadata(document: &Document, layout: &DocLayout, fonts_incomplete: bool) -> Result<String, String> {
+fn document_metadata(
+    document: &Document,
+    layout: &DocLayout,
+    warnings: Vec<&'static str>,
+) -> Result<String, String> {
     let mut text = String::new();
     let mut outline = Vec::new();
     for path in document.para_paths(StoryRef::Body) {
@@ -320,11 +391,7 @@ fn document_metadata(document: &Document, layout: &DocLayout, fonts_incomplete: 
             .collect(),
         text,
         outline,
-        warnings: if fonts_incomplete {
-            vec![BUNDLED_FONTS_WARNING, EMBEDDED_FONTS_WARNING]
-        } else {
-            vec![BUNDLED_FONTS_WARNING]
-        },
+        warnings,
     };
     serde_json::to_string(&metadata).map_err(|error| error.to_string())
 }
@@ -346,10 +413,17 @@ fn collect_text(
                 glyphs,
                 text,
                 link,
+                x_scale,
                 ..
             } if !text.is_empty() && !glyphs.is_empty() => {
                 let face = face.get();
                 let unit = *size as f64 / face.units_per_em().max(1.0);
+                // WordCraft has already scaled the pen positions, but not the font advances.
+                let horizontal_unit = if x_scale.is_finite() && *x_scale > 0.0 {
+                    unit * f64::from(*x_scale)
+                } else {
+                    unit
+                };
                 let (ascent, descent) = face.vertical_metrics();
                 let ascent = (ascent * unit).abs() as f32;
                 let descent = (descent * unit).abs() as f32;
@@ -360,7 +434,7 @@ fn collect_text(
                 for &(glyph, x, baseline) in glyphs {
                     left = left.min(x);
                     top = top.min(baseline - ascent);
-                    right = right.max(x + (face.advance(glyph) * unit) as f32);
+                    right = right.max(x + (face.advance(glyph) * horizontal_unit) as f32);
                     bottom = bottom.max(baseline + descent);
                 }
                 let corners = [(left, top), (right, top), (left, bottom), (right, bottom)]

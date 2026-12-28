@@ -1,6 +1,6 @@
 # Regole del progetto artcraft-web
 
-Pacchetti WebAssembly di sola anteprima (PdfCraft, WordCraft, GridCraft, DeckCraft) per applicativi web esterni, Sparklone e JanuraCode. Upstream: `https://github.com/storytold/<motore>`. Riferimento gemello: `D:\Projects\janura-code` (`bundle/wordcraft.ts`, `packages/<motore>/preview`, `<motore>.json`), che ha lo stesso schema per Word/Grid/Deck.
+Pacchetti WebAssembly di anteprima con editor web opzionale (PdfCraft, WordCraft, GridCraft, DeckCraft) per applicativi web esterni, Sparklone e JanuraCode. Upstream: `https://github.com/storytold/<motore>`. Riferimento gemello: `D:\Projects\janura-code` (`bundle/wordcraft.ts`, `packages/<motore>/preview`, `<motore>.json`), che ha lo stesso schema per Word/Grid/Deck.
 
 ## Comandi
 
@@ -9,6 +9,7 @@ Pacchetti WebAssembly di sola anteprima (PdfCraft, WordCraft, GridCraft, DeckCra
 | Compilare uno o tutti i motori in `dist/<motore>/` | `npm run build` oppure `node build.mjs wordcraft gridcraft` |
 | Prova in Node di ogni motore (API, errori, pin, hash) | `npm test` |
 | Prova nel browser (Edge headless, Web Worker + wasm) | `npm run test:browser` |
+| Installazione degli editor ufficiali e prova delle modifiche in CI | `npm run editors` e `npm run test:editor` |
 | **Release dei pacchetti** (build, verifica, `npm pack`, installazione di prova) | `npm run release` (`release:fast` riusa `dist/`) |
 | Demo locale su `http://127.0.0.1:8080/` | `npm run demo` |
 | Novità upstream (non modifica nulla) | `npm run upstream:check` |
@@ -20,7 +21,9 @@ Uso in un'app esterna: `npm i /percorso/artcraft-web-wordcraft-0.1.0.tgz` (o URL
 
 ## Aggiornamento upstream (procedura obbligatoria, manuale)
 
-Né la build né i test aggiornano l'upstream. Ogni pin sta in `pins/<motore>.json` (repo, tag, commit, rust, wasmBindgen); la build rifiuta un checkout il cui commit non coincide.
+Né la build né i test aggiornano l'upstream. Ogni pin sta in `pins/<motore>.json` (repo, tag, commit, rust, wasmBindgen, editorSha256). La build rifiuta un checkout il cui commit non coincide. Lo script di aggiornamento ricava `editorSha256` dalla release ufficiale. L’installer verifica lo ZIP prima di estrarlo.
+
+Il percorso `/editor` dei pacchetti è facoltativo. Mantieni l’API delle anteprime in sola lettura. I comandi per gli agenti in `demo/agent.js` operano sul file aperto nell’iframe locale. La demo e i pacchetti condividono questi moduli. Vedi `demo/editor.md` per l’integrazione.
 
 1. `npm run upstream:check`: tag corrente e ultima release `vX.Y.Z` per motore. Verificare release, tag e commit sul repo ufficiale.
 2. `node scripts/update-upstream.mjs <motore>` (o `--tag`): riscrive tag, commit e `wasmBindgen` leggendoli dal tag clonato e cancella `.cache/<motore>`. Se `wasmBindgen` cambia, aggiornare anche `wasm-bindgen = "=X"` in **tutti** i `packages/*/preview/Cargo.toml` (la versione deve essere identica in tutti i crate e nel `wasm-bindgen-cli` in `.cache/tools`).

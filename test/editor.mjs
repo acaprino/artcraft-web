@@ -1,5 +1,6 @@
 // Real release editors, hosted beside the app. No AI account, network model or binary fixtures.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { parseEngines } from '../scripts/common.mjs'
 import { FIXTURES, SAMPLE_TEXT } from './fixtures.mjs'
@@ -14,10 +15,39 @@ const examples = {
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
 const browser = await chromium.launch({ ...(executablePath ? { executablePath } : { channel: 'msedge' }), args: ['--enable-unsafe-swiftshader'] })
 const { server, port } = await startServer()
+
+async function exerciseDemo(page) {
+  await page.goto(`http://127.0.0.1:${port}/`)
+  await page.selectOption('#mode', 'agent')
+  const load = async buffer => {
+    await page.setInputFiles('#file', { name: 'Test.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer })
+    await page.waitForFunction(() => window.artcraftAgent || document.querySelector('#status[data-error]'), null, { timeout: 90_000 })
+    assert.equal(await page.textContent('#status'), 'Editor pronto')
+  }
+  await load(Buffer.from(FIXTURES.wordcraft()))
+  await page.frameLocator('#editor iframe').locator('#wordcraft_canvas').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('manuale')
+  await page.fill('input[name=find]', SAMPLE_TEXT)
+  await page.fill('input[name=replacement]', 'agente')
+  await page.click('#replace button')
+  await page.waitForFunction(() => !document.querySelector('#save').disabled)
+  assert.equal(await page.textContent('#status'), 'Sostituzioni effettuate (1)')
+  const [copy] = await Promise.all([page.waitForEvent('download'), page.click('#save')])
+  await page.waitForFunction(() => !document.querySelector('#file').disabled)
+  page.once('dialog', dialog => dialog.accept())
+  await load(await readFile(await copy.path()))
+  const { text } = await page.evaluate(() => window.artcraftAgent.call('read_document'))
+  assert.ok(text.includes('manuale') && text.includes('agente') && !text.includes(SAMPLE_TEXT), text)
+  console.log('ok   demo DOCX: keyboard and agent edits persisted in one download')
+}
+
 try {
   for (const engine of parseEngines(process.argv.slice(2))) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-    page.on('pageerror', error => console.error(engine, error.message))
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('response', response => { if (response.status() >= 400) errors.push(response.status() + ' ' + response.url()) })
     page.on('console', message => { if (message.type() === 'error') console.error(engine, message.text().slice(0, 500)) })
     try {
       await page.goto(`http://127.0.0.1:${port}/`)
@@ -110,6 +140,8 @@ try {
         }
       }
       console.log('ok  ', engine, 'open, edit, undo, save copy and reopen')
+      if (ext === 'docx') await exerciseDemo(page)
+      assert.deepEqual(errors, [])
     } catch (error) {
       console.error('FAIL', engine, error)
       process.exitCode = 1

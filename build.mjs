@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, copyFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
-import { ENGINES, exeSuffix, parseEngines, readPin, root, sha256, verifyDist } from './scripts/common.mjs'
+import { ENGINES, assertPreviewLock, distFiles, exeSuffix, parseEngines, readPin, root, sha256, verifyDist } from './scripts/common.mjs'
 
 const keepTarget = process.argv.includes('--keep-target')
 const TARGET = 'wasm32-unknown-unknown'
@@ -52,13 +52,8 @@ function prepareSource(engine, pin) {
   const bindgenVersion = /\[\[package\]\]\s+name = "wasm-bindgen"\s+version = "([^"]+)"/.exec(lock)?.[1]
   if (bindgenVersion !== pin.wasmBindgen) throw new Error(`${engine}: pin wasmBindgen ${pin.wasmBindgen} != upstream Cargo.lock ${bindgenVersion}`)
   // Cargo adds only our crate to the upstream lock; every upstream package must keep its exact version.
-  const packages = (text) => new Set([...text.matchAll(/\[\[package\]\]\s+name = "([^"]+)"\s+version = "([^"]+)"/g)].map((m) => `@`))
-  const before = packages(lock)
   out('cargo', ['metadata', '--format-version', '1'], src, { ...process.env, RUSTUP_TOOLCHAIN: pin.rust })
-  const after = packages(readFileSync(lockFile, 'utf8'))
-  const lost = [...before].filter((name) => !after.has(name))
-  const added = [...after].filter((name) => !before.has(name))
-  if (lost.length || added.some((name) => !name.startsWith(`jcode__preview@`))) throw new Error(`: the lock changed beyond our crate (removed: ; added: )`)
+  assertPreviewLock(engine, lock, readFileSync(lockFile, 'utf8'))
   return { src, locked: true }
 }
 
@@ -107,6 +102,8 @@ function build(engine, fontDir) {
     const raw = join(dist, `${engine}_bg.wasm`)
     run('node', [join(root, 'node_modules/binaryen/bin/wasm-opt'), '-Oz', '--enable-bulk-memory', '--enable-nontrapping-float-to-int', '--enable-sign-ext', '--enable-mutable-globals', '--strip-debug', '--strip-producers', '--converge', raw, '-o', raw])
     for (const file of ['LICENSE-APACHE', 'LICENSE-MIT', 'NOTICE', 'ATTRIBUTION.md']) if (existsSync(join(src, file))) copyFileSync(join(src, file), join(dist, file))
+    copyFileSync(join(root, 'LICENSE-MIT'), join(dist, 'LICENSE-artcraft-web-MIT'))
+    if (existsSync(join(src, 'licenses'))) cpSync(join(src, 'licenses'), join(dist, 'licenses'), { recursive: true })
     for (const fonts of new Set([join(src, 'assets/fonts'), fontDir])) {
       if (existsSync(fonts)) for (const file of readdirSync(fonts).filter((name) => /^(?:OFL|LICENSE)/i.test(name))) copyFileSync(join(fonts, file), join(dist, file))
     }
@@ -114,8 +111,9 @@ function build(engine, fontDir) {
     if (needsEpaint) for (const [name, bytes] of Object.entries(epaintNotices(src, env))) writeFileSync(join(dist, name), bytes)
     writeFileSync(join(dist, 'JCODE-NOTICE.txt'), `${engine} ${pin.tag} (${pin.commit})\nFonts from the pinned Wordcraft release ${readPin('wordcraft').tag}.\n${needsEpaint ? 'Epaint fallback fonts from the upstream-locked epaint_default_fonts crate; their licence notices are included.\n' : ''}Original licence notices are included beside this file.\n`)
     const files = {}
-    for (const file of readdirSync(dist).sort()) files[file] = sha256(readFileSync(join(dist, file)))
-    writeFileSync(join(dist, 'provenance.json'), `${JSON.stringify({ schemaVersion: 1, engine, tag: pin.tag, commit: pin.commit, rust: pin.rust, wasmBindgen: pin.wasmBindgen, files }, null, 2)}\n`)
+    for (const file of distFiles(dist)) files[file] = sha256(readFileSync(join(dist, file)))
+    const fontCommit = readPin('wordcraft').commit
+    writeFileSync(join(dist, 'provenance.json'), `${JSON.stringify({ schemaVersion: 1, engine, tag: pin.tag, commit: pin.commit, fontCommit, rust: pin.rust, wasmBindgen: pin.wasmBindgen, files }, null, 2)}\n`)
     const problems = verifyDist(engine)
     if (problems.length) throw new Error(problems.join('\n'))
     console.log(`dist/${engine} ready: ${ENGINES[engine].documentClass}, ${readFileSync(raw).length} bytes wasm`)

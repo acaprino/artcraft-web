@@ -9,6 +9,10 @@
   "prepare": [
     "npm ci"
   ],
-  "build": "npm run release",
+  "build": [
+    "node --test test/packaging.mjs",
+    "npm run release",
+    "PLAYWRIGHT_CHROMIUM_EXECUTABLE=$(command -v google-chrome) npm run test:browser"
+  ],
   "assets": "files"
 }

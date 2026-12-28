@@ -50,6 +50,8 @@ try {
           return doc.text
         }
         const session = await open(file)
+        // An idle PDF must respond without any mouse or keyboard activity.
+        if (ext === 'pdf') await new Promise(resolve => setTimeout(resolve, 750))
         if (!session.agent.tools.some(t => t.name === tool)) throw new Error('Tool missing from schema')
         await rejects(() => session.agent.call('file.save', {}))
         await rejects(() => session.agent.call(tool, { ...args, path: 'other' }))

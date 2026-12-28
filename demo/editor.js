@@ -25,6 +25,18 @@ async function until(promise, signal, ms, message) {
   }
 }
 
+// PdfCraft 0.23.2 queues control requests without requesting a repaint. Its pinned
+// eframe listens to pageshow to wake an idle canvas. Never replay a command.
+async function wakePdf(api, response) {
+  const view = api.ownerDocument.defaultView
+  const wake = setTimeout(() => view.dispatchEvent(new view.Event('pageshow')), 100)
+  try {
+    return await response
+  } finally {
+    clearTimeout(wake)
+  }
+}
+
 async function openFile(engine, api, frame, name, bytes, signal) {
   if (engine === 'pdfcraft') {
     // PdfCraft has no byte-based open command or "opened" event. Check the actual active PDF.
@@ -32,7 +44,7 @@ async function openFile(engine, api, frame, name, bytes, signal) {
     const deadline = Date.now() + 30_000
     do {
       signal.throwIfAborted()
-      const state = await api.docInspect()
+      const state = await wakePdf(api, api.docInspect())
       const doc = state.documents.find(d => d.active && d.name === name && d.pages)
       if (doc) return { id: doc.doc, warnings: state.active.page_errors.map(e => e.error) }
       if (state.password_prompt) throw new Error('Password-protected PDF')
@@ -70,7 +82,7 @@ async function activeDeck(api) {
 
 async function activeDocument(engine, api, opened) {
   if (engine === 'pdfcraft') {
-    const state = await api.docInspect()
+    const state = await wakePdf(api, api.docInspect())
     const active = state.documents.find(d => d.active)
     if (active?.doc === opened.id) return { pages: active.pages, page: state.active.page }
   } else if (engine === 'deckcraft') {
@@ -133,9 +145,11 @@ export async function openEditor(container, file, {
     const api = frame.contentWindow[engine]
     if (typeof api?.execute !== 'function') throw new Error('Editor control API unavailable')
     const opened = await until(openFile(engine, api, frame, file.name, bytes, signal), signal, 60_000, 'Open timed out')
-    const execute = (command, params = {}) => engine === 'wordcraft' || engine === 'gridcraft'
-      ? api.request('engine.execute', { doc: opened.id, command, params })
-      : api.execute(command, params)
+    const execute = (command, params = {}) => {
+      if (engine === 'wordcraft' || engine === 'gridcraft') return api.request('engine.execute', { doc: opened.id, command, params })
+      const response = api.execute(command, params)
+      return engine === 'pdfcraft' ? wakePdf(api, response) : response
+    }
 
     async function run(operation) {
       signal.throwIfAborted()
@@ -152,7 +166,7 @@ export async function openEditor(container, file, {
         // The upstream command queue may still apply an edit when a hidden tab becomes visible.
         if (error.name === 'TimeoutError' || /did not answer|timed out/i.test(error.message)) {
           uncertain = true
-          throw new Error('Command outcome unknown. Check the document and save manually before reopening.', { cause: error })
+          throw new Error('Command outcome unknown. Check the document and save manually before reopening. ' + error.message, { cause: error })
         }
         throw error
       } finally {

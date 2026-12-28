@@ -4,8 +4,8 @@ import { writeFileSync } from 'node:fs'
 
 const escape = (text) => text.replace(/([\\()])/g, '\\$1')
 
-export function makePdf(lines, file) {
-  const content = ['BT', '/F1 20 Tf', '72 760 Td', '30 TL', ...lines.map((line, i) => `${i ? 'T* ' : ''}(${escape(line)}) Tj`), 'ET'].join('\n')
+export function makePdf(lines, file, position = '72 760 Td') {
+  const content = ['BT', '/F1 20 Tf', position, '30 TL', ...lines.map((line, i) => `${i ? 'T* ' : ''}(${escape(line)}) Tj`), 'ET'].join('\n')
   const stream = deflateSync(Buffer.from(content, 'latin1'))
   const objects = [
     Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),

@@ -184,15 +184,15 @@ impl XlsxDocument {
         let output = output.ok_or("Rendering assente")?;
         let mut text = Vec::new();
         for shape in &output.shapes { collect_text(&shape.shape, shape.clip_rect, &mut text); }
-        self.text.insert(index, serde_json::to_string(&text).map_err(|e| e.to_string())?);
-        // A bounded cache of selectable runs accompanies the UI's visible image cache.
-        if self.text.len() > 20 { if let Some(old) = self.text.keys().copied().find(|old| *old != index) { self.text.remove(&old); } }
         let primitives = self.context.tessellate(output.shapes, output.pixels_per_point);
         let rgba = raster::paint(&primitives, &self.textures, width, height, scale);
         for id in free_after_paint { self.textures.remove(&id); }
         let rgba = rgba?;
         let mut png = Vec::new();
         image::codecs::png::PngEncoder::new(&mut png).write_image(&rgba, width, height, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
+        // A failed render must not publish text or evict a previously rendered tile.
+        self.text.insert(index, serde_json::to_string(&text).map_err(|e| e.to_string())?);
+        if self.text.len() > 20 { if let Some(old) = self.text.keys().copied().find(|old| *old != index) { self.text.remove(&old); } }
         Ok(png)
     }
 }
@@ -210,13 +210,17 @@ fn check_image(data: &[u8], image_pixels: &mut u64) -> Result<bool, String> {
 }
 
 fn extent(sheet: &Sheet) -> (f32, f32) {
-    let (mut width, mut height) = sheet.used_range().map(|r| (sheet.col_left(r.end.col.saturating_add(1)) as f32, sheet.row_top(r.end.row.saturating_add(1)) as f32)).unwrap_or((0.0, 0.0));
-    for range in &sheet.merges {
-        width = width.max(sheet.col_left(range.end.col.saturating_add(1)) as f32);
-        height = height.max(sheet.row_top(range.end.row.saturating_add(1)) as f32);
-    }
-    let anchors = sheet.charts.iter().map(|o| &o.anchor).chain(sheet.images.iter().map(|o| &o.anchor)).chain(sheet.shapes.iter().map(|o| &o.anchor));
-    for Anchor { cell, dx, dy, width: w, height: h, .. } in anchors {
+    // Merges and sparklines can extend past the last stored cell.
+    let ends = sheet.used_range().into_iter()
+        .chain(sheet.merges.iter().copied())
+        .map(|range| range.end)
+        .chain(sheet.sparklines.iter().map(|sparkline| sparkline.cell));
+    let (cols, rows) = ends.fold((0u32, 0u32), |(cols, rows), cell| {
+        (cols.max(cell.col.saturating_add(1)), rows.max(cell.row.saturating_add(1)))
+    });
+    let mut width = sheet.col_left(cols) as f32;
+    let mut height = sheet.row_top(rows) as f32;
+    for Anchor { cell, dx, dy, width: w, height: h, .. } in sheet.object_anchors() {
         width = width.max(sheet.col_left(cell.col) as f32 + dx + w);
         height = height.max(sheet.row_top(cell.row) as f32 + dy + h);
     }

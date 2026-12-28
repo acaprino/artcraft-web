@@ -9,7 +9,8 @@
   #status[data-error] { color: #b42318; }
   #stage { display: flex; flex-direction: column; gap: 12px; align-items: center; }
   img { max-width: 100%; border: 1px solid #d6d9df; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 8%); }
-  #text { max-width: 640px; color: #555b66; font-size: 12px; white-space: pre-wrap; }
+  #text, #warnings { max-width: 640px; color: #555b66; font-size: 12px; white-space: pre-wrap; }
+  #warnings:empty { display: none; }
 </style>
 <h1>ArtCraft in WebAssembly</h1>
 <div id="bar">
@@ -18,25 +19,47 @@
   <label>Zoom <select id="scale"><option value="1">100%</option><option value="1.5" selected>150%</option><option value="2">200%</option></select></label>
   <span id="status">caricamento del motore…</span>
 </div>
-<div id="stage"><img id="page-image" alt="" hidden><pre id="text"></pre></div>
+<div id="stage"><div id="warnings" role="status"></div><img id="page-image" alt="" hidden><pre id="text"></pre></div>
 <script type="module">
   const status = document.getElementById('status')
   const image = document.getElementById('page-image')
   const textOut = document.getElementById('text')
+  const warnings = document.getElementById('warnings')
   const pageInput = document.getElementById('page')
   const scaleSelect = document.getElementById('scale')
-  const worker = new Worker('./craft.worker.js', { type: 'module', name: 'craft-preview' })
   const pending = new Map()
-  let sequence = 0, metadata = null
+  let sequence = 0, metadata = null, worker = null
 
-  worker.addEventListener('message', (event) => {
+  function receive(event) {
     const request = pending.get(event.data.id)
     if (!request) return
     pending.delete(event.data.id)
     clearTimeout(request.timer)
     event.data.error ? request.reject(new Error(event.data.error)) : request.resolve(event.data)
-  })
-  worker.addEventListener('error', (event) => say(event.message || 'motore non disponibile', true))
+  }
+
+  function reset() {
+    worker?.terminate()
+    worker = null
+    metadata = null
+    for (const { timer, reject } of pending.values()) {
+      clearTimeout(timer)
+      reject(new Error('anteprima chiusa'))
+    }
+    pending.clear()
+    pageInput.value = '1'
+    pageInput.removeAttribute('max')
+    warnings.textContent = ''
+    clearPage()
+  }
+
+  function clearPage() {
+    if (image.src) URL.revokeObjectURL(image.src)
+    image.removeAttribute('src')
+    image.hidden = true
+    textOut.textContent = ''
+    window.__craft = null
+  }
 
   const call = (message, transfer = []) => new Promise((resolve, reject) => {
     const id = ++sequence
@@ -48,44 +71,78 @@
 
   async function show() {
     if (!metadata) return
-    const page = Math.min(Math.max(1, Number(pageInput.value) || 1), metadata.pages.length) - 1
+    const page = Math.min(Math.max(1, Math.trunc(Number(pageInput.value)) || 1), metadata.pages.length) - 1
+    pageInput.value = page + 1
     const scale = Number(scaleSelect.value)
+    clearPage()
+    say('rendering…')
     const started = performance.now()
-    const result = await call({ method: 'page', page, scale })
-    const ms = Math.round(performance.now() - started)
-    const url = URL.createObjectURL(new Blob([result.png], { type: 'image/png' }))
-    image.onload = () => {
-      URL.revokeObjectURL(url)
+    const current = worker
+    const request = call({ method: 'page', page, scale })
+    const id = sequence
+    try {
+      const result = await request
+      if (current !== worker || id !== sequence) return
+      const runs = JSON.parse(result.text)
+      image.src = URL.createObjectURL(new Blob([result.png], { type: 'image/png' }))
+      await image.decode()
+      if (current !== worker || id !== sequence) return
+      image.hidden = false
+      const ms = Math.round(performance.now() - started)
+      warnings.textContent = (result.warnings ?? metadata.warnings).join('\n')
+      textOut.textContent = runs.map((run) => run.text).join('\n')
+      window.__craft = { pages: metadata.pages.length, width: image.naturalWidth, height: image.naturalHeight, runs: runs.length, ms, title: metadata.title }
       say(`pagina ${page + 1}/${metadata.pages.length} · ${image.naturalWidth}×${image.naturalHeight} px · ${ms} ms`)
+    } catch (error) {
+      if (current === worker && id === sequence) {
+        clearPage()
+        say(error.message, true)
+      }
     }
-    image.src = url
-    image.hidden = false
-    const runs = JSON.parse(result.text)
-    textOut.textContent = runs.map((run) => run.text).join('\n')
-    window.__craft = { pages: metadata.pages.length, width: image.naturalWidth, height: image.naturalHeight, runs: runs.length, ms, title: metadata.title }
   }
 
   const ENGINE_BY_EXTENSION = { pdf: 'pdfcraft', docx: 'wordcraft', xlsx: 'gridcraft', xlsm: 'gridcraft', pptx: 'deckcraft', pptm: 'deckcraft' }
 
-  async function open(buffer, engine = 'pdfcraft') {
+  async function open(input, engine = 'pdfcraft') {
+    reset()
+    let current
     try {
       say('apertura…')
+      // Embedded fonts live in the wasm instance for the lifetime of the worker.
+      current = new Worker('./craft.worker.js', { type: 'module', name: 'craft-preview' })
+      worker = current
+      current.addEventListener('message', receive)
+      current.addEventListener('error', (event) => {
+        if (worker !== current) return
+        reset()
+        say(event.message || 'motore non disponibile', true)
+      })
+      const buffer = input instanceof Blob ? await input.arrayBuffer() : input
+      if (worker !== current) return
       const reply = await call({ method: 'open', engine, bytes: new Uint8Array(buffer) })
+      if (worker !== current) return
       metadata = reply.metadata
       pageInput.max = metadata.pages.length
       await show()
-    } catch (error) { say(error.message, true) }
+    } catch (error) {
+      if (current && current !== worker) return
+      reset()
+      say(error.message, true)
+    }
   }
 
   document.getElementById('file').addEventListener('change', async (event) => {
     const file = event.target.files[0]
     if (!file) return
     const engine = ENGINE_BY_EXTENSION[file.name.split('.').pop().toLowerCase()]
-    if (!engine) return say('formato non supportato', true)
-    await open(await file.arrayBuffer(), engine)
+    if (!engine) {
+      reset()
+      return say('formato non supportato', true)
+    }
+    await open(file, engine)
   })
-  pageInput.addEventListener('change', () => show().catch((error) => say(error.message, true)))
-  scaleSelect.addEventListener('change', () => show().catch((error) => say(error.message, true)))
+  pageInput.addEventListener('change', show)
+  scaleSelect.addEventListener('change', show)
   say('pronto')
   window.__openBytes = open
 </script>

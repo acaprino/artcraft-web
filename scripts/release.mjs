@@ -4,7 +4,7 @@
 //   release/SHA256SUMS, release/manifest.json
 // release/ always holds only the current release (it is wiped first).
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ENGINES, ENGINE_NAMES, parseEngines, readPin, root, sha256, verifyDist } from './common.mjs'
@@ -50,26 +50,26 @@ const text = JSON.parse(doc.pageText(0))     // [{ text, x, y, width, height, fo
 doc.free()
 \`\`\`
 
-- Run it in a Web Worker: parsing and rendering are synchronous and CPU-bound.
+- Use a separate Web Worker per document to isolate embedded fonts. Terminate it when the preview closes.
+- Check \`JSON.parse(doc.metadata()).warnings\` after rendering for content and font limitations.
 - Errors (invalid or oversized input, page out of range) are thrown as catchable strings.
 ${engine === 'gridcraft' ? '- Call `renderPage(i)` before `pageText(i)`: the text layer of a sheet is produced by rendering it.\n' : ''}- \`${name}/wasm\` resolves to the \`.wasm\` file for hosting it as a static asset.
-- Licences: MIT OR Apache-2.0 (upstream); bundled fonts are under the OFL. All notices ship in this package.
+- The code uses the upstream licence (MIT OR Apache-2.0). Fonts and other third-party assets retain their own licences. See NOTICE and the included licence files.
 `
 
 for (const engine of engines) {
   const pin = readPin(engine)
   const name = `${SCOPE}/${engine}`
   const stage = join(stageRoot, engine)
-  mkdirSync(stage, { recursive: true })
   const dist = join(root, 'dist', engine)
   const files = readdirSync(dist)
-  for (const file of files) copyFileSync(join(dist, file), join(stage, file))
+  cpSync(dist, stage, { recursive: true })
   writeFileSync(join(stage, 'README.md'), readme(engine, pin, name))
   writeFileSync(join(stage, 'package.json'), `${JSON.stringify({
     name, version: root_pkg.version, description: `${ENGINES[engine].documentClass} WebAssembly preview engine (${pin.tag})`,
     type: 'module', main: `./${engine}.js`, module: `./${engine}.js`, types: `./${engine}.d.ts`,
     exports: { '.': { types: `./${engine}.d.ts`, import: `./${engine}.js`, default: `./${engine}.js` }, './wasm': `./${engine}_bg.wasm`, './package.json': './package.json' },
-    sideEffects: false, license: 'MIT OR Apache-2.0',
+    sideEffects: false, license: root_pkg.license,
     artcraft: { engine, upstream: pin.repo, tag: pin.tag, commit: pin.commit, formats: ENGINES[engine].formats },
     files: [...files, 'README.md'],
   }, null, 2)}\n`)
@@ -97,13 +97,21 @@ if (!args.includes('--skip-test')) {
       const name = `${SCOPE}/${engine}`
       writeFileSync(join(consumer, `check-${engine}.mjs`), `
         import { readFileSync } from 'node:fs'
+        import { createHash } from 'node:crypto'
         import { fileURLToPath } from 'node:url'
         import * as engine from '${name}'
+        const base = new URL(import.meta.resolve('${name}/package.json'))
+        const { files } = JSON.parse(readFileSync(new URL('provenance.json', base), 'utf8'))
+        for (const [file, expected] of Object.entries(files)) {
+          const hash = createHash('sha256').update(readFileSync(new URL(file, base))).digest('hex')
+          if (hash !== expected) throw new Error('${name}: installed file differs from build: ' + file)
+        }
         await engine.default({ module_or_path: readFileSync(fileURLToPath(import.meta.resolve('${name}/wasm'))) })
         const bytes = new Uint8Array(JSON.parse(readFileSync('fixture-${engine}.json', 'utf8')))
         const doc = new engine.${ENGINES[engine].documentClass}(bytes${engine === 'pdfcraft' ? ', undefined' : ''})
         const png = doc.renderPage(0, 1)
         if (png[1] !== 0x50 || !doc.pageText(0).includes(${JSON.stringify(SAMPLE_TEXT)})) throw new Error('${name} failed')
+        doc.free()
         console.log('ok   ${name} works when installed from its tarball')
       `)
       writeFileSync(join(consumer, `fixture-${engine}.json`), JSON.stringify([...FIXTURES[engine]()]))

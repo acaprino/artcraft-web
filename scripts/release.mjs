@@ -4,7 +4,7 @@
 //   release/SHA256SUMS, release/manifest.json
 // release/ always holds only the current release (it is wiped first).
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ENGINES, ENGINE_NAMES, parseEngines, readPin, root, sha256, verifyDist } from './common.mjs'

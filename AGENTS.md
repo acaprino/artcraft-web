@@ -33,6 +33,8 @@ Il toolchain Rust è fissato per motore in `rust` del pin: aggiornarlo è lo ste
 
 Storico adozioni: 2026-11-06 pin spostati a pdfcraft v0.18.2, wordcraft v0.15.2, gridcraft v0.16.1 (adattamento: `active_sheet = tile.sheet.into()`), deckcraft v0.15.1; release 0.2.0 verificata con smoke, browser e installazione dei tarball. Con gridcraft v0.16.1 `epaint_default_fonts` viene dal checkout git di storytold/egui (non piu dal registry) e include `egui-icons.txt`: le note si leggono dal git cache di Cargo, e il wasm di GridCraft sale a ~18 MB. Controllare sempre con `npm run upstream:check` prima di un nuovo giro.
 
+Il 2026-12-13 la build locale 0.5.0 ha adottato PdfCraft v0.23.2, WordCraft v0.21.0, GridCraft v0.20.0 e DeckCraft v0.20.0. Gli overlay sono rimasti invariati, con wasm-bindgen 0.2.129. Verificati i quattro motori in Node, in Chromium e dopo l'installazione dei tarball. PdfCraft e DeckCraft sono stati compilati senza il pacchetto facoltativo di font aggiuntivi `craft-fonts`.
+
 ## Aggiornamento automatico (`update-and-release.bat`)
 
 Lungo (fino a ~2 ore), da avviare a mano, **riprendibile**: se si ferma (errore, riavvio, finestra chiusa, kill) si rilancia lo stesso comando e continua da `logs/update-state.json`. Sposta i pin, ricompila i motori cambiati, esegue smoke e browser test e produce una `release/` locale di prova. Non cambia la versione (la alza il workflow al merge in `main`: per un nuovo upstream etichetta `release:minor` sulla pull request) e non fa mai push.

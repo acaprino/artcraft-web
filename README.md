@@ -4,10 +4,10 @@ Librerie WebAssembly riusabili della suite ArtCraft (PdfCraft, WordCraft, GridCr
 
 | Motore | Formati | Classe | Upstream (pin) |
 | --- | --- | --- | --- |
-| `pdfcraft` | PDF | `PdfDocument` | storytold/pdfcraft v0.18.2 |
-| `wordcraft` | DOCX | `DocxDocument` | storytold/wordcraft v0.15.2 |
-| `gridcraft` | XLSX, XLSM | `XlsxDocument` | storytold/gridcraft v0.16.1 |
-| `deckcraft` | PPTX, PPTM | `PptxDocument` | storytold/deckcraft v0.15.1 |
+| `pdfcraft` | PDF | `PdfDocument` | storytold/pdfcraft v0.23.2 |
+| `wordcraft` | DOCX | `DocxDocument` | storytold/wordcraft v0.21.0 |
+| `gridcraft` | XLSX, XLSM | `XlsxDocument` | storytold/gridcraft v0.20.0 |
+| `deckcraft` | PPTX, PPTM | `PptxDocument` | storytold/deckcraft v0.20.0 |
 
 API comune: `new Document(bytes)` (PDF: `, password`), `metadata()`, `renderPage(index, scale) -> PNG`, `pageText(index)`, `free()`.
 
@@ -26,7 +26,7 @@ Una versione pubblicata non si sostituisce: una nuova release vuole una nuova ve
 
 ```sh
 npm run release                       # produce release/*.tgz (un pacchetto per motore)
-npm i /percorso/release/artcraft-web-wordcraft-0.1.0.tgz
+npm i /percorso/release/artcraft-web-wordcraft-0.5.0.tgz
 ```
 
 ```js
